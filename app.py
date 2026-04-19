@@ -8,6 +8,7 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
+import os
 
 # ── Page config — must be FIRST streamlit call ────────────────────────────────
 st.set_page_config(
@@ -119,18 +120,25 @@ hr { border-color: #2a2d3a !important; }
 """, unsafe_allow_html=True)
 
 
-# ── Data loading ───────────────────────────────────────────────────────────────
+# ── Data loading — keyed on file mtime so CSV changes bust the cache ──────────
+def data_mtime() -> float:
+    try:
+        return os.path.getmtime("data/final.csv")
+    except OSError:
+        return 0.0
+
 @st.cache_data(show_spinner=False)
-def load_data():
+def load_data(mtime: float = 0.0):  # mtime busts cache when CSV changes
+    del mtime  # used only as cache key
     df = pd.read_csv("data/final.csv")
     df["date"] = pd.to_datetime(df["date"])
     return df
 
 
-# ── Model caching (per market) ─────────────────────────────────────────────────
+# ── Model caching — keyed on market + data mtime ───────────────────────────────
 @st.cache_resource(show_spinner=False)
-def get_result(market: str):
-    df = load_data()
+def get_result(market: str, mtime: float = 0.0):
+    df = load_data(mtime)
     return run_pipeline(df, market)
 
 
@@ -290,7 +298,8 @@ def render_kpi_strip(result: dict, market: str):
 
 # ── Main render ────────────────────────────────────────────────────────────────
 def main():
-    df = load_data()
+    mt = data_mtime()
+    df = load_data(mt)
 
     # ── Sidebar ───────────────────────────────────────────────────────────────
     market = render_sidebar(df)
@@ -303,7 +312,7 @@ def main():
 
     # ── Run pipeline ──────────────────────────────────────────────────────────
     with st.spinner(f"Training ensemble models for {market}…"):
-        result = get_result(market)
+        result = get_result(market, mt)
 
     # Handle insufficient data
     if result is None or result.get("status") == "insufficient_data":
@@ -584,7 +593,7 @@ Lag and EMA features consistently dominate, confirming the strong autocorrelativ
     # ──────────────────────────────────────────────────────────────────────────
     with tabs[7]:
         st.markdown('<div class="badge">DISTRICT-LEVEL ANALYSIS</div>', unsafe_allow_html=True)
-        df_full = load_data()
+        df_full = load_data(mt)
         dist_of_market = df_full[df_full["Market"] == market]["District"].iloc[0]
 
         # District selector — default to the district of the current market
@@ -657,7 +666,7 @@ Lag and EMA features consistently dominate, confirming the strong autocorrelativ
     # ──────────────────────────────────────────────────────────────────────────
     with tabs[8]:
         st.markdown('<div class="badge">MARKET CORRELATION EXPLORER</div>', unsafe_allow_html=True)
-        df_full = load_data()
+        df_full = load_data(mt)
 
         corr_mode = st.radio(
             "Analysis Level",
